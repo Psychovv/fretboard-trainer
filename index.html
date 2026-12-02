@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fretboard Trainer</title>
+  <meta name="description" content="Treino para memorizar as notas do braço da guitarra.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231b1d21'/><path d='M6 9h20M6 14h20M6 19h20M6 24h20' stroke='%23c8c2b6' stroke-width='1.5'/><circle cx='17' cy='16.5' r='4.5' fill='%23f0a92e'/></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#24272c"/><path d="M6 9h20M6 14h20M6 19h20M6 24h20" stroke="#c8c2b6" stroke-width="1.5"/><path d="M12 6v21M21 6v21" stroke="#7c8085" stroke-width="1.5"/><circle cx="16.5" cy="16.5" r="4.5" fill="#f0a92e"/></svg>
+      <div>
+        <h1>Fretboard Trainer</h1>
+        <p>memorize as notas do braço</p>
+      </div>
+    </div>
+    <nav class="modes" role="tablist" aria-label="Modo">
+      <button role="tab" data-mode="free" aria-selected="true">Modo livre</button>
+      <button role="tab" data-mode="quiz" aria-selected="false">Desafio</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="board-card">
+      <div class="board-scroll">
+        <svg id="fretboard" role="img" aria-label="Braço da guitarra"></svg>
+      </div>
+      <div class="timer" id="timer" hidden><div class="timer-fill" id="timerFill"></div></div>
+      <div class="statusbar">
+        <span id="msg" class="msg">Clique numa casa do braço e diga que nota é.</span>
+        <span id="hud" class="hud"></span>
+      </div>
+    </section>
+
+    <section class="pad-wrap">
+      <div class="pad" id="pad"></div>
+      <p class="hint">Teclado: <kbd>C</kbd> <kbd>D</kbd> <kbd>E</kbd> <kbd>F</kbd> <kbd>G</kbd> <kbd>A</kbd> <kbd>B</kbd> · <kbd>Shift</kbd> + letra = sustenido · <kbd>Enter</kbd> começa · <kbd>Esc</kbd> para</p>
+    </section>
+
+    <section class="panels">
+      <!-- Modo livre -->
+      <div class="panel" id="panel-free">
+        <h2>Modo livre</h2>
+        <p class="sub">Você escolhe a casa e responde a nota.</p>
+        <div class="stats">
+          <div><b id="fOk">0</b><span>acertos</span></div>
+          <div><b id="fTotal">0</b><span>tentativas</span></div>
+          <div><b id="fPct">–</b><span>precisão</span></div>
+          <div><b id="fStreak">0</b><span>sequência</span></div>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="randomCell">Casa aleatória <kbd>R</kbd></button>
+          <button class="btn" id="resetFree">Zerar placar</button>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="showAll">
+          <span class="track"></span>
+          <span>Mostrar todas as notas <small>(modo estudo: clicar só toca a nota)</small></span>
+        </label>
+      </div>
+
+      <!-- Desafio -->
+      <div class="panel" id="panel-quiz" hidden>
+        <h2>Desafio</h2>
+        <p class="sub">Notas aleatórias, tempo contado. <span id="bestStreak"></span></p>
+        <fieldset id="quizSettings">
+          <div class="field">
+            <span class="label">Tempo por nota <b id="timeVal">5s</b></span>
+            <div class="seg" id="timePresets">
+              <button data-v="8">Tranquilo</button>
+              <button data-v="5">Normal</button>
+              <button data-v="3">Rápido</button>
+              <button data-v="1.5">Insano</button>
+            </div>
+            <input type="range" id="timeRange" min="1" max="15" step="0.5" aria-label="Tempo por nota em segundos">
+          </div>
+
+          <div class="field">
+            <span class="label">Cordas</span>
+            <div class="chips" id="strChips"></div>
+            <div class="row small">
+              <button class="link" id="strAll">todas</button>
+              <button class="link" id="strNone">limpar</button>
+            </div>
+          </div>
+
+          <div class="field inline">
+            <span class="label">Casas</span>
+            <label>de <select id="fretFrom"></select></label>
+            <label>até <select id="fretTo"></select></label>
+          </div>
+
+          <div class="field">
+            <span class="label">Rodadas</span>
+            <div class="seg" data-setting="quiz.rounds" data-type="num">
+              <button data-v="10">10</button>
+              <button data-v="20">20</button>
+              <button data-v="50">50</button>
+              <button data-v="0">∞</button>
+            </div>
+          </div>
+
+          <label class="switch">
+            <input type="checkbox" id="naturals">
+            <span class="track"></span>
+            <span>Só notas naturais <small>(sem sustenidos/bemóis)</small></span>
+          </label>
+        </fieldset>
+        <button class="btn primary big" id="startQuiz">Começar desafio</button>
+      </div>
+
+      <!-- Aparência -->
+      <div class="panel" id="panel-look">
+        <h2>Aparência</h2>
+        <div class="field">
+          <span class="label">Guitarra</span>
+          <div class="skins" id="skins"></div>
+        </div>
+        <div class="field">
+          <span class="label">Casas no braço</span>
+          <div class="seg" data-setting="frets" data-type="num" id="fretsSeg">
+            <button data-v="12">12</button>
+            <button data-v="21">21</button>
+            <button data-v="22">22</button>
+            <button data-v="24">24</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="label">Nomes das notas</span>
+          <div class="seg" data-setting="names">
+            <button data-v="letters">C D E</button>
+            <button data-v="solfege">Dó Ré Mi</button>
+          </div>
+        </div>
+        <div class="field">
+          <span class="label">Acidentes</span>
+          <div class="seg" data-setting="acc">
+            <button data-v="sharp">C#</button>
+            <button data-v="flat">Db</button>
+            <button data-v="both">ambos</button>
+          </div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="sound">
+          <span class="track"></span>
+          <span>Tocar a nota ao responder</span>
+        </label>
+        <button class="btn" id="testSound" style="justify-self:start">Testar som</button>
+        <label class="switch">
+          <input type="checkbox" id="lefty">
+          <span class="track"></span>
+          <span>Canhoto</span>
+        </label>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal" id="summary" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="sumTitle">
+      <h2 id="sumTitle">Resultado</h2>
+      <div class="big-pct" id="sumPct">0%</div>
+      <div class="stats">
+        <div><b id="sumOk">0</b><span>acertos</span></div>
+        <div><b id="sumBad">0</b><span>erros</span></div>
+        <div><b id="sumTime">–</b><span>tempo médio</span></div>
+        <div><b id="sumStreak">0</b><span>melhor sequência</span></div>
+      </div>
+      <div id="sumMissWrap">
+        <h3>Pra revisar</h3>
+        <ul class="miss-list" id="sumMiss"></ul>
+      </div>
+      <div class="row end">
+        <button class="btn" id="closeSum">Fechar</button>
+        <button class="btn primary" id="againSum">Jogar de novo</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

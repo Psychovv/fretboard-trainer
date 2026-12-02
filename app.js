@@ -47,4 +47,60 @@
   const FIN_FRETS = [1, 3, 5, 7, 9, 12, 15, 17, 19, 21, 24];
   const MARKER_FRETS = new Set(DOT_FRETS);
 
+  /* =========================================================
+   * Configurações (persistidas)
+   * ======================================================= */
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* sem storage */ } },
+  };
+
+  const DEFAULTS = {
+    skin: 'jackson', frets: 22, names: 'letters', acc: 'sharp',
+    sound: true, showAll: false, lefty: false,
+    quiz: { time: 5, strings: [1, 2, 3, 4, 5, 6], from: 0, to: 12, naturals: false, rounds: 20 },
+  };
+  const saved = store.get('fbt.settings', {});
+  const S = { ...DEFAULTS, ...saved, quiz: { ...DEFAULTS.quiz, ...(saved.quiz || {}) } };
+  if (!SKINS[S.skin]) S.skin = DEFAULTS.skin;
+  const save = () => store.set('fbt.settings', S);
+
+  const getPath = (path) => path.split('.').reduce((o, k) => o[k], S);
+  const setPath = (path, v) => {
+    const keys = path.split('.');
+    const last = keys.pop();
+    keys.reduce((o, k) => o[k], S)[last] = v;
+  };
+
+  function noteName(pc) {
+    const sharp = S.names === 'solfege' ? SOL_SHARP : PC_SHARP;
+    const flat = S.names === 'solfege' ? SOL_FLAT : PC_FLAT;
+    if (NATURAL.has(pc) || S.acc !== 'flat') return sharp[pc];
+    return flat[pc];
+  }
+  // Nome completo pra textos ("C#/Db" quando "ambos")
+  function noteNameLong(pc) {
+    if (NATURAL.has(pc) || S.acc !== 'both') return noteName(pc);
+    const sharp = S.names === 'solfege' ? SOL_SHARP : PC_SHARP;
+    const flat = S.names === 'solfege' ? SOL_FLAT : PC_FLAT;
+    return `${sharp[pc]}/${flat[pc]}`;
+  }
+  const posName = (s, f) => `${s + 1}ª corda (${STRINGS[s].label}) · ${f === 0 ? 'solta' : `casa ${f}`}`;
+
+  /* =========================================================
+   * DOM
+   * ======================================================= */
+  const $ = (sel) => document.querySelector(sel);
+  const svg = $('#fretboard');
+  const padEl = $('#pad');
+  const msgEl = $('#msg');
+  const hudEl = $('#hud');
+  const timerEl = $('#timer');
+  const timerFill = $('#timerFill');
+
+  function status(text, tone = '') {
+    msgEl.textContent = text;
+    msgEl.className = `msg ${tone}`;
+  }
+
 })();

@@ -874,4 +874,47 @@
     renderBoard();
   });
 
+  // botões
+  $('#testSound').addEventListener('click', testSound);
+  $('#randomCell').addEventListener('click', freeRandom);
+  $('#resetFree').addEventListener('click', () => {
+    Object.assign(free, { ok: 0, total: 0, streak: 0 });
+    updateFreeStats();
+  });
+  $('#startQuiz').addEventListener('click', () => {
+    if (quiz.running) { quizHalt(); quizFinish(); } else quizStart();
+  });
+
+  /* =========================================================
+   * Atalhos de teclado
+   * ======================================================= */
+  const KEY_PC = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+  document.addEventListener('keydown', (e) => {
+    if (e.target.closest?.('input, select, textarea')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const k = e.key.toLowerCase();
+    const modalOpen = !summaryEl.hidden;
+
+    if (k === 'escape') {
+      if (modalOpen) closeSummary();
+      else if (quiz.running) { quizHalt(); quizFinish(); }
+      return;
+    }
+    if (modalOpen) return;
+
+    if (k in KEY_PC) {
+      e.preventDefault();
+      const pc = (KEY_PC[k] + (e.shiftKey ? 1 : 0)) % 12;
+      flashKey(pc, 'pressed', 120);
+      answer(pc);
+      return;
+    }
+    if (k === 'r' && mode === 'free') { freeRandom(); return; }
+    if ((k === 'enter' || k === ' ') && mode === 'quiz' && !quiz.running) {
+      if (e.target.closest?.('button')) return; // deixa o botão focado agir normalmente
+      e.preventDefault();
+      quizStart();
+    }
+  });
+
 })();

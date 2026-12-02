@@ -825,4 +825,53 @@
     renderFretSelects();
   });
 
+  // switches
+  function bindSwitch(id, get, set) {
+    const el = $(id);
+    el.checked = get();
+    el.addEventListener('change', () => { set(el.checked); save(); });
+  }
+  bindSwitch('#naturals', () => S.quiz.naturals, (v) => { S.quiz.naturals = v; });
+  bindSwitch('#sound', () => S.sound, (v) => { S.sound = v; });
+  bindSwitch('#lefty', () => S.lefty, (v) => { S.lefty = v; renderBoard(); });
+  bindSwitch('#showAll', () => S.showAll, (v) => { S.showAll = v; if (mode === 'free') enterFree(); });
+
+  // skins
+  function skinPreview(key) {
+    const sk = SKINS[key];
+    const id = `pv-${key}`;
+    let inlay = '';
+    if (sk.inlay === 'dots') {
+      inlay = `<circle cx="66" cy="22" r="4.2" fill="${sk.dot}"/><circle cx="104" cy="15" r="3.6" fill="${sk.dot}"/><circle cx="104" cy="29" r="3.6" fill="${sk.dot}"/>`;
+    } else {
+      inlay = `<path d="M56 38 L77 38 L77 6 L73 6 Q68 26 56 38 Z" fill="url(#${id}p)"/><path d="M97 38 L112 38 L112 6 L109 6 Q105 26 97 38 Z" fill="url(#${id}p)"/>`;
+    }
+    const binding = sk.binding ? `<rect x="0" y="2" width="130" height="1.6" fill="${sk.binding}"/><rect x="0" y="40.4" width="130" height="1.6" fill="${sk.binding}"/>` : '';
+    return `<svg viewBox="0 0 130 44" aria-hidden="true">
+      <defs>
+        <linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sk.board[0]}"/><stop offset="1" stop-color="${sk.board[1]}"/></linearGradient>
+        <linearGradient id="${id}p" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fbf8f1"/><stop offset=".5" stop-color="#dbe5ea"/><stop offset="1" stop-color="#f3e6d6"/></linearGradient>
+      </defs>
+      <rect width="130" height="44" fill="url(#${id})"/>
+      ${inlay}${binding}
+      <rect x="0" y="2" width="5" height="40" fill="#efe6d2"/>
+      <rect x="44" y="2" width="2.4" height="40" fill="#c9ccd0"/><rect x="88" y="2" width="2.4" height="40" fill="#c9ccd0"/><rect x="122" y="2" width="2" height="40" fill="#c9ccd0"/>
+      ${[8, 14, 20, 26, 32, 38].map((y, i) => `<line x1="0" x2="130" y1="${y}" y2="${y}" stroke="${i > 2 ? '#c9c2b4' : '#e4e6e9'}" stroke-width="${0.6 + i * 0.22}"/>`).join('')}
+    </svg>`;
+  }
+  function renderSkins() {
+    $('#skins').innerHTML = Object.keys(SKINS).map((k) => `
+      <button class="skin${S.skin === k ? ' on' : ''}" data-skin="${k}" aria-pressed="${S.skin === k}">
+        ${skinPreview(k)}<b>${SKINS[k].name}</b><span>${SKINS[k].sub}</span>
+      </button>`).join('');
+  }
+  $('#skins').addEventListener('click', (e) => {
+    const b = e.target.closest('.skin');
+    if (!b) return;
+    S.skin = b.dataset.skin;
+    save();
+    renderSkins();
+    renderBoard();
+  });
+
 })();

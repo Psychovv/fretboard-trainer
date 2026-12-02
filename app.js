@@ -428,4 +428,104 @@
       .catch((e) => status(`Não deu pra tocar: ${e.message}.`, 'bad'));
   }
 
+  /* =========================================================
+   * Modos
+   * ======================================================= */
+  let mode = 'free';
+
+  function answer(pc) {
+    if (mode === 'free') freeAnswer(pc);
+    else quizAnswer(pc);
+  }
+
+  /* ---------- modo livre ---------- */
+  const free = { sel: null, result: null, ok: 0, total: 0, streak: 0 };
+
+  function freeMarks() {
+    const list = [];
+    if (free.result) {
+      const { s, f, ok, real } = free.result;
+      list.push({ s, f, cls: ok ? 'correct' : 'wrong', label: noteName(real), pop: true });
+    }
+    if (free.sel) list.push({ s: free.sel.s, f: free.sel.f, cls: 'selected', pop: true });
+    setMarks(list);
+  }
+
+  function freeSelect(s, f) {
+    if (S.showAll) {
+      // modo estudo: só mostra e toca
+      free.sel = null;
+      free.result = null;
+      setMarks([{ s, f, cls: 'selected', label: noteName(pcAt(s, f)), pop: true }]);
+      status(`${posName(s, f)} = ${noteNameLong(pcAt(s, f))}`);
+      pluck(midiAt(s, f));
+      return;
+    }
+    free.sel = { s, f };
+    free.result = null;
+    padEl.classList.remove('idle');
+    status(`${posName(s, f)} — que nota é essa?`);
+    freeMarks();
+  }
+
+  function freeAnswer(pc) {
+    if (S.showAll) {
+      status('Desligue “Mostrar todas as notas” pra responder.', 'warn');
+      return;
+    }
+    if (!free.sel) {
+      status('Primeiro clique numa casa do braço (ou em “Casa aleatória”).', 'warn');
+      return;
+    }
+    const { s, f } = free.sel;
+    const real = pcAt(s, f);
+    const ok = pc === real;
+    free.total++;
+    if (ok) { free.ok++; free.streak++; } else free.streak = 0;
+    free.result = { s, f, ok, real };
+    free.sel = null;
+    padEl.classList.add('idle');
+    flashKey(pc, ok ? 'good' : 'bad');
+    if (!ok) flashKey(real, 'good', 1100);
+    pluck(midiAt(s, f));
+    status(ok
+      ? `Isso! ${noteNameLong(real)} ✓`
+      : `Não é ${noteNameLong(pc)} — é ${noteNameLong(real)}.`, ok ? 'good' : 'bad');
+    updateFreeStats();
+    freeMarks();
+  }
+
+  function freeRandom() {
+    let s, f;
+    do {
+      s = Math.floor(Math.random() * 6);
+      f = Math.floor(Math.random() * (S.frets + 1));
+    } while (free.sel && free.sel.s === s && free.sel.f === f);
+    freeSelect(s, f);
+  }
+
+  function updateFreeStats() {
+    $('#fOk').textContent = free.ok;
+    $('#fTotal').textContent = free.total;
+    $('#fPct').textContent = free.total ? `${Math.round((free.ok / free.total) * 100)}%` : '–';
+    $('#fStreak').textContent = free.streak;
+  }
+
+  function enterFree() {
+    free.sel = null;
+    free.result = null;
+    padEl.classList.add('idle');
+    hudEl.innerHTML = '';
+    status(S.showAll
+      ? 'Modo estudo: clique numa casa pra ouvir a nota.'
+      : 'Clique numa casa do braço e diga que nota é.');
+    freeMarks();
+  }
+
+  svg.addEventListener('click', (e) => {
+    if (mode !== 'free') return;
+    const hit = e.target.closest('.hit');
+    if (hit) freeSelect(Number(hit.dataset.s), Number(hit.dataset.f));
+  });
+
 })();

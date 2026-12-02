@@ -917,4 +917,15 @@
     }
   });
 
+  /* =========================================================
+   * Init
+   * ======================================================= */
+  renderSkins();
+  renderPad();
+  renderChips();
+  renderFretSelects();
+  syncSegs();
+  updateBest();
+  renderBoard();
+  setMode('free');
 })();

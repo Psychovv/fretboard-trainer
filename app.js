@@ -261,4 +261,51 @@
     renderMarks();
   }
 
+  /* ---------- marcadores de nota ---------- */
+  let marks = []; // { s, f, cls, label, pop }
+
+  function markSvg({ s, f, cls, label = '', pop = false }) {
+    const x = geo.mx(geo.cx(f)), y = geo.sy[s];
+    const r = Math.min(13.5, geo.cw(f) * 0.4, geo.spacing * 0.44);
+    const fs = label.length > 2 ? r * 0.7 : r * 0.92;
+    const ring = (cls === 'target' || cls === 'selected') ? `<circle class="ring" r="${r}"/>` : '';
+    const text = label ? `<text y="${fs * 0.36}" font-size="${fs}">${label}</text>` : '';
+    return `<g transform="translate(${x} ${y})"><g class="mark ${cls}${pop ? ' pop' : ''}">${ring}<circle r="${r}"/>${text}</g></g>`;
+  }
+
+  function renderMarks() {
+    const g = svg.querySelector('#marks');
+    if (!g) return;
+    const taken = new Set(marks.map((m) => `${m.s}-${m.f}`));
+    let h = '';
+    if (mode === 'free' && S.showAll) {
+      for (let s = 0; s < 6; s++) {
+        for (let f = 0; f <= geo.F; f++) {
+          if (!taken.has(`${s}-${f}`)) h += markSvg({ s, f, cls: 'ghost', label: noteName(pcAt(s, f)) });
+        }
+      }
+    }
+    marks.forEach((m) => { h += markSvg(m); });
+    g.innerHTML = h;
+  }
+
+  function setMarks(list) {
+    marks = list;
+    renderMarks();
+    const focus = list.find((m) => m.cls === 'target' || m.cls === 'selected');
+    if (focus) ensureVisible(focus.f);
+  }
+
+  // em tela estreita o braço rola na horizontal: garante que a casa ativa fique visível
+  function ensureVisible(f) {
+    const sc = svg.parentElement;
+    if (sc.scrollWidth <= sc.clientWidth) return;
+    const sr = svg.getBoundingClientRect();
+    const cr = sc.getBoundingClientRect();
+    const x = sr.left + ((geo.mx(geo.cx(f)) + G.gutter) / (G.W + G.gutter * 2)) * sr.width;
+    if (x < cr.left + 50 || x > cr.right - 50) {
+      sc.scrollBy({ left: x - (cr.left + cr.width / 2), behavior: 'smooth' });
+    }
+  }
+
 })();

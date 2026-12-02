@@ -727,4 +727,102 @@
   }
   document.querySelectorAll('.modes button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
+  /* =========================================================
+   * Controles de configuração
+   * ======================================================= */
+  function syncSegs() {
+    document.querySelectorAll('.seg[data-setting]').forEach((seg) => {
+      const v = String(getPath(seg.dataset.setting));
+      seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+    });
+    document.querySelectorAll('#timePresets button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === S.quiz.time));
+    $('#timeRange').value = S.quiz.time;
+    $('#timeVal').textContent = `${S.quiz.time}s`;
+  }
+
+  document.querySelectorAll('.seg[data-setting]').forEach((seg) => {
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || seg.classList.contains('locked')) return;
+      const key = seg.dataset.setting;
+      setPath(key, seg.dataset.type === 'num' ? Number(b.dataset.v) : b.dataset.v);
+      save();
+      syncSegs();
+      onSettingChange(key);
+    });
+  });
+
+  function onSettingChange(key) {
+    if (key === 'frets') {
+      if (S.quiz.to > S.frets) S.quiz.to = S.frets;
+      if (S.quiz.from > S.quiz.to) S.quiz.from = 0;
+      save();
+      renderFretSelects();
+      // se a casa selecionada sumiu do braço, limpa
+      if (free.sel && free.sel.f > S.frets) free.sel = null;
+      if (free.result && free.result.f > S.frets) free.result = null;
+      marks = marks.filter((m) => m.f <= S.frets);
+      renderBoard();
+    } else if (key === 'names' || key === 'acc') {
+      renderPad();
+      if (mode === 'free') padEl.classList.toggle('idle', !free.sel);
+      if (mode === 'free') freeMarks(); else renderMarks();
+    }
+  }
+
+  // tempo
+  $('#timePresets').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    S.quiz.time = Number(b.dataset.v);
+    save();
+    syncSegs();
+  });
+  $('#timeRange').addEventListener('input', (e) => {
+    S.quiz.time = Number(e.target.value);
+    save();
+    syncSegs();
+  });
+
+  // cordas
+  function renderChips() {
+    $('#strChips').innerHTML = STRINGS.map((st, i) => {
+      const n = i + 1;
+      const on = S.quiz.strings.includes(n);
+      return `<button class="chip${on ? ' on' : ''}" data-n="${n}" aria-pressed="${on}"><b>${st.label}</b><small>${n}ª</small></button>`;
+    }).join('');
+  }
+  $('#strChips').addEventListener('click', (e) => {
+    const b = e.target.closest('.chip');
+    if (!b) return;
+    const n = Number(b.dataset.n);
+    const set = new Set(S.quiz.strings);
+    if (set.has(n)) set.delete(n); else set.add(n);
+    S.quiz.strings = [...set].sort();
+    save();
+    renderChips();
+  });
+  $('#strAll').addEventListener('click', () => { S.quiz.strings = [1, 2, 3, 4, 5, 6]; save(); renderChips(); });
+  $('#strNone').addEventListener('click', () => { S.quiz.strings = []; save(); renderChips(); });
+
+  // casas de/até
+  function renderFretSelects() {
+    const opts = (sel) => Array.from({ length: S.frets + 1 }, (_, f) =>
+      `<option value="${f}"${f === sel ? ' selected' : ''}>${f === 0 ? '0 (solta)' : f}</option>`).join('');
+    $('#fretFrom').innerHTML = opts(S.quiz.from);
+    $('#fretTo').innerHTML = opts(Math.min(S.quiz.to, S.frets));
+  }
+  $('#fretFrom').addEventListener('change', (e) => {
+    S.quiz.from = Number(e.target.value);
+    if (S.quiz.from > S.quiz.to) S.quiz.to = S.quiz.from;
+    save();
+    renderFretSelects();
+  });
+  $('#fretTo').addEventListener('change', (e) => {
+    S.quiz.to = Number(e.target.value);
+    if (S.quiz.to < S.quiz.from) S.quiz.from = S.quiz.to;
+    save();
+    renderFretSelects();
+  });
+
 })();

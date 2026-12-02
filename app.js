@@ -308,4 +308,41 @@
     }
   }
 
+  /* =========================================================
+   * Teclado de notas
+   * ======================================================= */
+  // [linha, coluna] num grid de 14 colunas: naturais embaixo, sustenidos em cima (tipo piano)
+  const PAD_POS = {
+    0: [2, 1], 2: [2, 3], 4: [2, 5], 5: [2, 7], 7: [2, 9], 9: [2, 11], 11: [2, 13],
+    1: [1, 2], 3: [1, 4], 6: [1, 8], 8: [1, 10], 10: [1, 12],
+  };
+
+  function renderPad() {
+    const sharp = S.names === 'solfege' ? SOL_SHARP : PC_SHARP;
+    const flat = S.names === 'solfege' ? SOL_FLAT : PC_FLAT;
+    let h = '';
+    for (let pc = 0; pc < 12; pc++) {
+      const [row, col] = PAD_POS[pc];
+      const nat = NATURAL.has(pc);
+      let label;
+      if (nat) label = sharp[pc];
+      else if (S.acc === 'both') label = `${sharp[pc]}<small>${flat[pc]}</small>`;
+      else label = S.acc === 'flat' ? flat[pc] : sharp[pc];
+      h += `<button class="key ${nat ? 'natural' : 'sharp'}" data-pc="${pc}" style="grid-row:${row};grid-column:${col} / span 2">${label}</button>`;
+    }
+    padEl.innerHTML = h;
+  }
+
+  function flashKey(pc, cls, ms = 700) {
+    const b = padEl.querySelector(`[data-pc="${pc}"]`);
+    if (!b) return;
+    b.classList.add(cls);
+    setTimeout(() => b.classList.remove(cls), ms);
+  }
+
+  padEl.addEventListener('click', (e) => {
+    const b = e.target.closest('.key');
+    if (b) answer(Number(b.dataset.pc));
+  });
+
 })();

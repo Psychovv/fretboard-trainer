@@ -528,4 +528,166 @@
     if (hit) freeSelect(Number(hit.dataset.s), Number(hit.dataset.f));
   });
 
+  /* ---------- desafio ---------- */
+  const quiz = {
+    running: false, locked: false, target: null, round: 0,
+    ok: 0, bad: 0, streak: 0, bestRun: 0, log: [],
+    tStart: 0, deadline: 0, raf: 0, timeout: 0,
+  };
+  let bestStreak = store.get('fbt.bestStreak', 0);
+
+  function quizPool() {
+    const q = S.quiz;
+    const to = Math.min(q.to, S.frets);
+    const out = [];
+    q.strings.forEach((n) => {
+      for (let f = q.from; f <= to; f++) {
+        const pc = pcAt(n - 1, f);
+        if (q.naturals && !NATURAL.has(pc)) continue;
+        out.push({ s: n - 1, f, pc });
+      }
+    });
+    return out;
+  }
+
+  function quizHud() {
+    const total = S.quiz.rounds ? `/${S.quiz.rounds}` : '';
+    hudEl.innerHTML = `
+      <span>rodada <b>${quiz.round}${total}</b></span>
+      <span class="ok">✓ <b>${quiz.ok}</b></span>
+      <span class="ko">✗ <b>${quiz.bad}</b></span>
+      <span>sequência <b>${quiz.streak}</b></span>`;
+  }
+
+  function quizStart() {
+    const pool = quizPool();
+    if (!pool.length) {
+      status('Nenhuma casa possível — escolha ao menos uma corda e um intervalo de casas válido.', 'warn');
+      return;
+    }
+    closeSummary();
+    Object.assign(quiz, { running: true, round: 0, ok: 0, bad: 0, streak: 0, bestRun: 0, log: [], target: null });
+    quiz.pool = pool;
+    $('#quizSettings').disabled = true;
+    $('#fretsSeg').classList.add('locked');
+    const btn = $('#startQuiz');
+    btn.textContent = 'Parar';
+    btn.classList.remove('primary');
+    btn.classList.add('danger');
+    if (document.activeElement) document.activeElement.blur();
+    timerEl.hidden = false;
+    const card = $('.board-card');
+    if (card.getBoundingClientRect().top < 0 || card.getBoundingClientRect().bottom > window.innerHeight) {
+      card.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+    quizNext();
+  }
+
+  function quizNext() {
+    clearTimeout(quiz.timeout);
+    if (S.quiz.rounds && quiz.round >= S.quiz.rounds) { quizFinish(); return; }
+    const pool = quiz.pool;
+    let t;
+    do { t = pool[Math.floor(Math.random() * pool.length)]; }
+    while (pool.length > 1 && quiz.target && t.s === quiz.target.s && t.f === quiz.target.f);
+    quiz.target = t;
+    quiz.round++;
+    quiz.locked = false;
+    setMarks([{ s: t.s, f: t.f, cls: 'target', label: '?', pop: true }]);
+    status(`${posName(t.s, t.f)} — que nota é?`);
+    quizHud();
+    quiz.tStart = performance.now();
+    quiz.deadline = quiz.tStart + S.quiz.time * 1000;
+    cancelAnimationFrame(quiz.raf);
+    quiz.raf = requestAnimationFrame(quizTick);
+  }
+
+  function quizTick(now) {
+    if (!quiz.running || quiz.locked) return;
+    const left = Math.max(0, quiz.deadline - now);
+    const frac = left / (S.quiz.time * 1000);
+    timerFill.style.transform = `scaleX(${frac})`;
+    timerFill.style.background = frac > 0.5 ? 'var(--good)' : frac > 0.22 ? 'var(--accent)' : 'var(--bad)';
+    if (left <= 0) { quizResolve(null); return; }
+    quiz.raf = requestAnimationFrame(quizTick);
+  }
+
+  function quizAnswer(pc) {
+    if (!quiz.running) {
+      status('Aperte “Começar desafio” (ou Enter).', 'warn');
+      return;
+    }
+    if (quiz.locked) return;
+    quizResolve(pc);
+  }
+
+  // pc === null => tempo esgotado
+  function quizResolve(pc) {
+    quiz.locked = true;
+    cancelAnimationFrame(quiz.raf);
+    const t = quiz.target;
+    const ok = pc === t.pc;
+    const rt = performance.now() - quiz.tStart;
+    quiz.log.push({ s: t.s, f: t.f, pc: t.pc, answered: pc, ok, rt });
+    if (ok) {
+      quiz.ok++;
+      quiz.streak++;
+      quiz.bestRun = Math.max(quiz.bestRun, quiz.streak);
+      if (quiz.streak > bestStreak) { bestStreak = quiz.streak; store.set('fbt.bestStreak', bestStreak); updateBest(); }
+    } else {
+      quiz.bad++;
+      quiz.streak = 0;
+    }
+    if (pc !== null) flashKey(pc, ok ? 'good' : 'bad');
+    if (!ok) flashKey(t.pc, 'good', 1100);
+    pluck(midiAt(t.s, t.f));
+    setMarks([{ s: t.s, f: t.f, cls: ok ? 'correct' : 'wrong', label: noteName(t.pc), pop: true }]);
+    if (ok) status(`${noteNameLong(t.pc)} ✓ (${(rt / 1000).toFixed(1)}s)`, 'good');
+    else if (pc === null) status(`Tempo! Era ${noteNameLong(t.pc)}.`, 'bad');
+    else status(`Não é ${noteNameLong(pc)} — é ${noteNameLong(t.pc)}.`, 'bad');
+    quizHud();
+    quiz.timeout = setTimeout(quizNext, ok ? 450 : 1300);
+  }
+
+  function quizHalt() {
+    quiz.running = false;
+    cancelAnimationFrame(quiz.raf);
+    clearTimeout(quiz.timeout);
+    $('#quizSettings').disabled = false;
+    $('#fretsSeg').classList.remove('locked');
+    const btn = $('#startQuiz');
+    btn.textContent = 'Começar desafio';
+    btn.classList.add('primary');
+    btn.classList.remove('danger');
+    timerEl.hidden = true;
+    timerFill.style.transform = 'scaleX(1)';
+  }
+
+  function quizFinish() {
+    quizHalt();
+    if (!quiz.log.length) { enterQuiz(); return; }
+    // deixa no braço só as casas que você errou
+    const missed = new Map();
+    quiz.log.filter((l) => !l.ok).forEach((l) => {
+      const k = `${l.s}-${l.f}`;
+      const m = missed.get(k) || { ...l, count: 0 };
+      m.count++;
+      missed.set(k, m);
+    });
+    setMarks([...missed.values()].map((m) => ({ s: m.s, f: m.f, cls: 'wrong', label: noteName(m.pc) })));
+    status(missed.size ? 'Em vermelho: as casas que você errou.' : 'Gabaritou! 🎸', missed.size ? '' : 'good');
+    showSummary([...missed.values()].sort((a, b) => b.count - a.count));
+  }
+
+  function enterQuiz() {
+    padEl.classList.remove('idle');
+    hudEl.innerHTML = '';
+    setMarks([]);
+    status('Configure abaixo e aperte “Começar desafio”.');
+  }
+
+  function updateBest() {
+    $('#bestStreak').textContent = bestStreak ? `Recorde de sequência: ${bestStreak}.` : '';
+  }
+
 })();

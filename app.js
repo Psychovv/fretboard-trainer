@@ -345,4 +345,87 @@
     if (b) answer(Number(b.dataset.pc));
   });
 
+  /* =========================================================
+   * Som (Karplus-Strong, corda dedilhada sintetizada)
+   * ======================================================= */
+  let actx = null;
+  function audioCtx() {
+    if (!actx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error('este navegador não tem Web Audio');
+      // iPhone/iPad: toca mesmo com a chave de silencioso ligada (Safari 16.4+)
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* ok */ }
+      actx = new AC();
+    }
+    return actx;
+  }
+
+  // o navegador só libera áudio depois de um gesto do usuário: destrava no primeiro toque/tecla
+  const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'touchend'];
+  function unlockAudio() {
+    try {
+      const ctx = audioCtx();
+      if (ctx.state !== 'running') ctx.resume();
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      src.connect(ctx.destination);
+      src.start();
+    } catch { /* o erro aparece no "Testar som" */ }
+    if (actx && actx.state === 'running') {
+      UNLOCK_EVENTS.forEach((ev) => document.removeEventListener(ev, unlockAudio, true));
+    }
+  }
+  UNLOCK_EVENTS.forEach((ev) => document.addEventListener(ev, unlockAudio, true));
+
+  // retorna uma Promise com o estado do áudio; force ignora a opção de som desligado
+  function pluck(midi, force = false) {
+    if (!S.sound && !force) return Promise.resolve('off');
+    let ctx;
+    try { ctx = audioCtx(); } catch (e) { return force ? Promise.reject(e) : Promise.resolve('erro'); }
+    const play = () => {
+      const sr = ctx.sampleRate;
+      const freq = 440 * Math.pow(2, (midi - 69) / 12);
+      const dur = 1.8;
+      const n = Math.floor(sr * dur);
+      const buf = ctx.createBuffer(1, n, sr);
+      const d = buf.getChannelData(0);
+      const period = Math.max(2, Math.round(sr / freq));
+      const ring = new Float32Array(period);
+      // excitação rica em harmônicos (ruído + dente de serra): sem isso as cordas
+      // graves ficam quase inaudíveis em alto-falante de notebook/celular
+      for (let i = 0; i < period; i++) ring[i] = (Math.random() * 2 - 1) * 0.6 + (1 - (2 * i) / period) * 0.4;
+      let idx = 0;
+      let peak = 0;
+      for (let i = 0; i < n; i++) {
+        const nx = (idx + 1) % period;
+        const v = ring[idx];
+        d[i] = v;
+        if (Math.abs(v) > peak) peak = Math.abs(v);
+        ring[idx] = 0.996 * 0.5 * (v + ring[nx]);
+        idx = nx;
+      }
+      const norm = peak > 0 ? 0.95 / peak : 1;
+      for (let i = 0; i < n; i++) d[i] *= norm;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const gain = ctx.createGain();
+      const t = ctx.currentTime;
+      gain.gain.setValueAtTime(0.9, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      src.connect(gain).connect(ctx.destination);
+      src.start();
+      return ctx.state;
+    };
+    const p = ctx.state === 'running' ? Promise.resolve().then(play) : ctx.resume().then(play);
+    return force ? p : p.catch(() => 'erro');
+  }
+
+  function testSound() {
+    status('Tocando um Lá…');
+    const blocked = new Promise((_, rej) => setTimeout(() => rej(new Error('o navegador deixou o áudio suspenso')), 1500));
+    Promise.race([pluck(57, true), blocked])
+      .then((st) => status(`Som enviado (áudio ${st === 'running' ? 'ativo' : st}). Não ouviu? Confira o volume e se a aba não está silenciada.${S.sound ? '' : ' Obs.: o som ao responder está desligado.'}`, 'good'))
+      .catch((e) => status(`Não deu pra tocar: ${e.message}.`, 'bad'));
+  }
+
 })();

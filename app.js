@@ -103,4 +103,162 @@
     msgEl.className = `msg ${tone}`;
   }
 
+  /* =========================================================
+   * Desenho do braço
+   * ======================================================= */
+  const G = { W: 1400, H: 262, openW: 58, nutW: 10, top: 20, bot: 222, end: 14, gutter: 26 };
+  let geo = null;
+
+  function computeGeo() {
+    const F = S.frets;
+    const x0 = G.openW + G.nutW;
+    const len = G.W - x0 - G.end - 10;
+    const total = 1 - Math.pow(2, -F / 12);
+    const fx = [];
+    for (let n = 0; n <= F; n++) {
+      // mistura espaçamento real (12ª raiz de 2) com linear, pra casas agudas não ficarem minúsculas
+      const real = (1 - Math.pow(2, -n / 12)) / total;
+      fx.push(x0 + (0.55 * real + 0.45 * (n / F)) * len);
+    }
+    const pad = 17;
+    const step = (G.bot - G.top - 2 * pad) / 5;
+    const sy = STRINGS.map((_, i) => G.top + pad + i * step);
+    geo = {
+      F, x0, fx, sy, spacing: step,
+      cx: (f) => (f === 0 ? G.openW / 2 : (fx[f - 1] + fx[f]) / 2),
+      cw: (f) => (f === 0 ? G.openW : fx[f] - fx[f - 1]),
+      // x final na tela (canhoto espelha)
+      mx: (x) => (S.lefty ? G.W - x : x),
+    };
+  }
+
+  function rng(seed) {
+    let s = seed % 2147483647 || 1;
+    return () => (s = (s * 16807) % 2147483647) / 2147483647;
+  }
+
+  function renderInlays(sk) {
+    const { F } = geo;
+    const by = G.top, bh = G.bot - G.top;
+    let h = '';
+    if (sk.inlay === 'dots') {
+      DOT_FRETS.filter((f) => f <= F).forEach((f) => {
+        const x = geo.cx(f);
+        const r = Math.min(8.5, geo.cw(f) * 0.2);
+        const ys = (f === 12 || f === 24)
+          ? [(geo.sy[1] + geo.sy[2]) / 2, (geo.sy[3] + geo.sy[4]) / 2]
+          : [by + bh / 2];
+        ys.forEach((y) => {
+          h += `<circle cx="${x}" cy="${y}" r="${r}" fill="${sk.dot}"/>`;
+          h += `<circle cx="${x - r * 0.3}" cy="${y - r * 0.3}" r="${r * 0.38}" fill="#fff" opacity="${sk.dotShine}"/>`;
+        });
+      });
+    } else {
+      FIN_FRETS.filter((f) => f <= F).forEach((f) => {
+        const xa = geo.fx[f - 1], xb = geo.fx[f], w = xb - xa;
+        const l = xa + w * 0.17, r = xb - w * 0.17;
+        const top = by + bh * 0.09, bot = by + bh * 0.91;
+        const tip = (r - l) * 0.16;
+        // "barbatana": base larga do lado dos bordões, curva côncava subindo até a ponta
+        const mx = (l + r - tip) / 2 + (r - l) * 0.14;
+        const my = (top + bot) / 2 + (bot - top) * 0.12;
+        h += `<path d="M${l} ${bot} L${r} ${bot} L${r} ${top} L${r - tip} ${top} Q${mx} ${my} ${l} ${bot} Z" fill="url(#gPearl)" stroke="#00000040" stroke-width=".8"/>`;
+      });
+    }
+    return h;
+  }
+
+  function renderBoard() {
+    computeGeo();
+    const sk = SKINS[S.skin];
+    const { fx, sy, F } = geo;
+    const bx = geo.x0, bw = G.W - G.end - bx, by = G.top, bh = G.bot - G.top;
+    const strEnd = G.W - G.end;
+    let h = `
+      <defs>
+        <linearGradient id="gBoard" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="${sk.board[0]}"/><stop offset="1" stop-color="${sk.board[1]}"/>
+        </linearGradient>
+        <linearGradient id="gFret" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#7f8388"/><stop offset=".45" stop-color="#f4f6f8"/><stop offset="1" stop-color="#6f7378"/>
+        </linearGradient>
+        <linearGradient id="gNut" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#d6c9ad"/><stop offset=".5" stop-color="#f6eedc"/><stop offset="1" stop-color="#cbbd9f"/>
+        </linearGradient>
+        <linearGradient id="gPearl" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#fbf8f1"/><stop offset=".35" stop-color="#dbe5ea"/>
+          <stop offset=".62" stop-color="#f7eadb"/><stop offset="1" stop-color="#cfd9e0"/>
+        </linearGradient>
+        <filter id="fShadow" x="-5%" y="-20%" width="110%" height="150%">
+          <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000" flood-opacity=".5"/>
+        </filter>
+      </defs>`;
+
+    // tudo que é "desenho" vai num grupo que espelha no modo canhoto
+    h += `<g${S.lefty ? ` transform="translate(${G.W} 0) scale(-1 1)"` : ''}>`;
+    h += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="3" fill="url(#gBoard)" filter="url(#fShadow)"/>`;
+
+    // veios da madeira (seed fixa por skin pra não mudar a cada render)
+    const r = rng(S.skin.length * 977 + S.skin.charCodeAt(0) * 31);
+    h += `<g opacity="${sk.grainOpacity}" stroke="${sk.grain}" fill="none">`;
+    for (let i = 0; i < 48; i++) {
+      const y = by + 3 + r() * (bh - 6);
+      const amp = 1 + r() * 3;
+      const sw = 0.4 + r() * 1.3;
+      const x1 = bx + r() * bw * 0.7;
+      const x2 = Math.min(bx + bw, x1 + 150 + r() * 700);
+      const d = (x2 - x1) / 3;
+      h += `<path d="M${x1} ${y} C${x1 + d} ${y - amp} ${x1 + 2 * d} ${y + amp} ${x2} ${y + (r() - 0.5) * 2}" stroke-width="${sw}"/>`;
+    }
+    h += '</g>';
+
+    h += renderInlays(sk);
+
+    if (sk.binding) {
+      h += `<rect x="${bx}" y="${by}" width="${bw}" height="3" fill="${sk.binding}"/>`;
+      h += `<rect x="${bx}" y="${by + bh - 3}" width="${bw}" height="3" fill="${sk.binding}"/>`;
+    }
+
+    for (let n = 1; n <= F; n++) {
+      h += `<rect x="${fx[n] - 2}" y="${by}" width="4" height="${bh}" fill="url(#gFret)"/>`;
+    }
+    h += `<rect x="${G.openW}" y="${by - 3}" width="${G.nutW}" height="${bh + 6}" rx="2" fill="url(#gNut)"/>`;
+
+    const widths = [1.1, 1.45, 1.9, 2.4, 2.9, 3.4];
+    sy.forEach((y, i) => {
+      const w = widths[i];
+      const wound = i >= 3;
+      h += `<line x1="0" y1="${y + 2.4}" x2="${strEnd}" y2="${y + 2.4}" stroke="#000" stroke-opacity=".4" stroke-width="${w}"/>`;
+      h += `<line x1="0" y1="${y}" x2="${strEnd}" y2="${y}" stroke="${wound ? '#c9c2b4' : '#e4e6e9'}" stroke-width="${w}"/>`;
+      if (wound) h += `<line x1="0" y1="${y}" x2="${strEnd}" y2="${y}" stroke="#5f594e" stroke-width="${w}" stroke-dasharray=".8 1.1" opacity=".55"/>`;
+      h += `<line x1="0" y1="${y - w * 0.25}" x2="${strEnd}" y2="${y - w * 0.25}" stroke="#fff" stroke-opacity=".55" stroke-width="${w * 0.3}"/>`;
+    });
+    h += '</g>';
+
+    // textos (não espelham)
+    const labelX = S.lefty ? G.W + G.gutter / 2 : -G.gutter / 2;
+    sy.forEach((y, i) => { h += `<text class="str-label" x="${labelX}" y="${y + 4.5}">${STRINGS[i].label}</text>`; });
+    for (let f = 0; f <= F; f++) {
+      h += `<text class="fret-num${MARKER_FRETS.has(f) ? ' mk' : ''}" x="${geo.mx(geo.cx(f))}" y="${G.bot + 27}">${f}</text>`;
+    }
+
+    h += '<g id="marks"></g>';
+
+    // áreas clicáveis
+    h += `<g id="hits"${S.lefty ? ` transform="translate(${G.W} 0) scale(-1 1)"` : ''}>`;
+    for (let s = 0; s < 6; s++) {
+      for (let f = 0; f <= F; f++) {
+        const x = f === 0 ? 0 : fx[f - 1];
+        h += `<rect class="hit" data-s="${s}" data-f="${f}" x="${x}" y="${sy[s] - geo.spacing / 2}" width="${geo.cw(f)}" height="${geo.spacing}"/>`;
+      }
+    }
+    h += '</g>';
+
+    svg.setAttribute('viewBox', `${-G.gutter} 0 ${G.W + G.gutter * 2} ${G.H}`);
+    svg.innerHTML = h;
+    const sc = svg.parentElement;
+    sc.scrollLeft = S.lefty ? sc.scrollWidth : 0; // pestana sempre visível de início
+    renderMarks();
+  }
+
 })();

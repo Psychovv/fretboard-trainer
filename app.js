@@ -690,4 +690,41 @@
     $('#bestStreak').textContent = bestStreak ? `Recorde de sequência: ${bestStreak}.` : '';
   }
 
+  /* ---------- resumo ---------- */
+  const summaryEl = $('#summary');
+
+  function showSummary(missList) {
+    const total = quiz.log.length;
+    const hits = quiz.log.filter((l) => l.ok);
+    $('#sumPct').textContent = `${Math.round((quiz.ok / total) * 100)}%`;
+    $('#sumOk').textContent = quiz.ok;
+    $('#sumBad').textContent = quiz.bad;
+    $('#sumTime').textContent = hits.length
+      ? `${(hits.reduce((a, l) => a + l.rt, 0) / hits.length / 1000).toFixed(1)}s` : '–';
+    $('#sumStreak').textContent = quiz.bestRun;
+    $('#sumMissWrap').hidden = !missList.length;
+    $('#sumMiss').innerHTML = missList.slice(0, 8).map((m) => `
+      <li><span>${posName(m.s, m.f)}</span><span><b>${noteNameLong(m.pc)}</b>${m.count > 1 ? ` ×${m.count}` : ''}</span></li>`).join('');
+    summaryEl.hidden = false;
+    $('#againSum').focus();
+  }
+  function closeSummary() { summaryEl.hidden = true; }
+
+  $('#closeSum').addEventListener('click', closeSummary);
+  $('#againSum').addEventListener('click', () => { closeSummary(); quizStart(); });
+  summaryEl.addEventListener('click', (e) => { if (e.target === summaryEl) closeSummary(); });
+
+  /* ---------- troca de modo ---------- */
+  function setMode(m) {
+    if (quiz.running) quizHalt();
+    closeSummary();
+    mode = m;
+    document.querySelectorAll('.modes button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
+    $('#panel-free').hidden = m !== 'free';
+    $('#panel-quiz').hidden = m !== 'quiz';
+    svg.classList.toggle('interactive', m === 'free');
+    if (m === 'free') enterFree(); else enterQuiz();
+  }
+  document.querySelectorAll('.modes button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+
 })();

@@ -20,6 +20,8 @@
     <nav class="modes" role="tablist" aria-label="Modo">
       <button role="tab" data-mode="free" aria-selected="true">Modo livre</button>
       <button role="tab" data-mode="quiz" aria-selected="false">Desafio</button>
+      <button role="tab" data-mode="plan" aria-selected="false">Método</button>
+      <button role="tab" data-mode="prog" aria-selected="false">Progresso</button>
     </nav>
   </header>
 
@@ -110,6 +112,90 @@
           </label>
         </fieldset>
         <button class="btn primary big" id="startQuiz">Começar desafio</button>
+      </div>
+
+      <!-- Método: sessão -->
+      <div class="panel" id="panel-plan" hidden>
+        <h2>Método · treino espaçado</h2>
+        <p class="sub">O app prioriza o que você errou e o que está pra vencer. Responda de memória, sem chutar.</p>
+        <div class="stats">
+          <div><b id="pOk">0</b><span>acertos</span></div>
+          <div><b id="pTotal">0</b><span>respostas</span></div>
+          <div><b id="pPct">–</b><span>precisão</span></div>
+          <div><b id="pAvg">–</b><span>tempo médio</span></div>
+        </div>
+        <div class="row">
+          <button class="btn" id="planReveal">Não sei / revelar</button>
+          <button class="btn primary" id="planNext" disabled>Próxima <kbd>Enter</kbd></button>
+        </div>
+        <div class="row">
+          <button class="btn" id="planReview">Revisar pendentes <span id="dueCount" class="count"></span></button>
+          <button class="btn" id="planTest">Simulado (30)</button>
+        </div>
+        <p class="note" id="planTestStatus"></p>
+        <details class="tips">
+          <summary>Relações pra memorizar</summary>
+          <ul>
+            <li>Mi–Fá e Si–Dó ficam a um semitom (1 casa). As outras naturais vizinhas, a dois (2 casas).</li>
+            <li>Na casa 12 a nota da corda solta se repete uma oitava acima; na 24, duas.</li>
+            <li>1ª e 6ª cordas têm as mesmas notas nas mesmas casas.</li>
+            <li>Mesma nota duas cordas abaixo e duas casas à frente (oitava) — exceto quando passa pela 2ª corda, aí são três casas.</li>
+          </ul>
+        </details>
+      </div>
+
+      <!-- Método: etapas -->
+      <div class="panel" id="panel-stages" hidden>
+        <h2>14 etapas</h2>
+        <p class="sub">Uma por dia como sugestão, mas avance por domínio: a próxima abre com 16 acertos nas últimas 20 respostas da etapa.</p>
+        <ol class="stages" id="stageList"></ol>
+        <p class="note">3 sessões de ~10 min por dia. Meta final: 95% de acerto com respostas abaixo de 2s.</p>
+      </div>
+
+      <!-- Progresso -->
+      <div class="panel" id="panel-prog" hidden>
+        <h2>Seu progresso</h2>
+        <p class="sub">O braço vira um mapa de domínio. Toque numa casa pra ver os números dela.</p>
+        <div class="legend">
+          <span><i class="dot heat-new"></i>não estudada</span>
+          <span><i class="dot heat-weak"></i>errou a última</span>
+          <span><i class="dot heat-learning"></i>aprendendo</span>
+          <span><i class="dot heat-master"></i>dominada</span>
+        </div>
+        <div class="stats">
+          <div><b id="lifeTotal">0</b><span>respostas</span></div>
+          <div><b id="lifeAcc">–</b><span>precisão</span></div>
+          <div><b id="lifeTime">–</b><span>tempo médio</span></div>
+          <div><b id="mastered">0</b><span>dominadas</span></div>
+        </div>
+        <div class="field">
+          <span class="label">Meta de hoje <b id="dailyText">0/50</b></span>
+          <div class="bar"><span id="dailyBar"></span></div>
+        </div>
+        <p class="note" id="speedLevel"></p>
+        <p class="note">Dominada = 3 acertos em pelo menos 2 dias diferentes, os 2 últimos abaixo de 2s, sem erro depois. Respostas do modo livre e do desafio também contam.</p>
+        <div class="field">
+          <span class="label">Backup</span>
+          <div class="row">
+            <button class="btn" id="exportData">Exportar</button>
+            <button class="btn" id="importBtn">Importar</button>
+            <button class="btn" id="clearData">Apagar histórico</button>
+            <input type="file" id="importData" accept="application/json,.json" hidden>
+          </div>
+          <p class="note" id="backupStatus">O progresso fica salvo neste navegador. Exporte pra levar pra outro aparelho.</p>
+        </div>
+      </div>
+
+      <div class="panel" id="panel-hist" hidden>
+        <h2>Últimos 14 dias</h2>
+        <table class="hist">
+          <thead><tr><th>Data</th><th>Respostas</th><th>Acertos</th><th>Média</th></tr></thead>
+          <tbody id="days"></tbody>
+        </table>
+        <h2>Simulados</h2>
+        <ul class="miss-list" id="tests"></ul>
+        <h2>Revisões vencidas <span id="dueTotal" class="count"></span></h2>
+        <ul class="miss-list" id="dueList"></ul>
       </div>
 
       <!-- Aparência -->

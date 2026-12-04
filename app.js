@@ -263,6 +263,7 @@
 
   /* ---------- marcadores de nota ---------- */
   let marks = []; // { s, f, cls, label, pop }
+  let lane = null; // { s, lo, hi }: faixa destacada numa corda (exercício de localizar)
 
   function markSvg({ s, f, cls, label = '', pop = false }) {
     const x = geo.mx(geo.cx(f)), y = geo.sy[s];
@@ -278,6 +279,11 @@
     if (!g) return;
     const taken = new Set(marks.map((m) => `${m.s}-${m.f}`));
     let h = '';
+    if (lane && lane.s < 6) {
+      const lo = Math.min(lane.lo, geo.F), hi = Math.min(lane.hi, geo.F);
+      const a = geo.mx(lo === 0 ? 0 : geo.fx[lo - 1]), b = geo.mx(geo.fx[hi]);
+      h += `<rect class="lane" x="${Math.min(a, b)}" y="${geo.sy[lane.s] - geo.spacing / 2 + 2}" width="${Math.abs(b - a)}" height="${geo.spacing - 4}" rx="8"/>`;
+    }
     if (mode === 'free' && S.showAll) {
       for (let s = 0; s < 6; s++) {
         for (let f = 0; f <= geo.F; f++) {
@@ -289,11 +295,13 @@
     g.innerHTML = h;
   }
 
-  function setMarks(list) {
+  function setMarks(list, laneArg = null) {
     marks = list;
+    lane = laneArg;
     renderMarks();
     const focus = list.find((m) => m.cls === 'target' || m.cls === 'selected');
     if (focus) ensureVisible(focus.f);
+    else if (laneArg) ensureVisible(laneArg.lo);
   }
 
   // em tela estreita o braço rola na horizontal: garante que a casa ativa fique visível
@@ -435,11 +443,12 @@
 
   function answer(pc) {
     if (mode === 'free') freeAnswer(pc);
-    else quizAnswer(pc);
+    else if (mode === 'quiz') quizAnswer(pc);
+    else if (mode === 'plan') planAnswerPc(pc);
   }
 
   /* ---------- modo livre ---------- */
-  const free = { sel: null, result: null, ok: 0, total: 0, streak: 0 };
+  const free = { sel: null, result: null, ok: 0, total: 0, streak: 0, t0: 0 };
 
   function freeMarks() {
     const list = [];
@@ -463,6 +472,7 @@
     }
     free.sel = { s, f };
     free.result = null;
+    free.t0 = performance.now();
     padEl.classList.remove('idle');
     status(`${posName(s, f)} — que nota é essa?`);
     freeMarks();
@@ -484,6 +494,7 @@
     if (ok) { free.ok++; free.streak++; } else free.streak = 0;
     free.result = { s, f, ok, real };
     free.sel = null;
+    record('identify', s, f, ok, (performance.now() - free.t0) / 1000);
     padEl.classList.add('idle');
     flashKey(pc, ok ? 'good' : 'bad');
     if (!ok) flashKey(real, 'good', 1100);
@@ -523,9 +534,12 @@
   }
 
   svg.addEventListener('click', (e) => {
-    if (mode !== 'free') return;
     const hit = e.target.closest('.hit');
-    if (hit) freeSelect(Number(hit.dataset.s), Number(hit.dataset.f));
+    if (!hit) return;
+    const s = Number(hit.dataset.s), f = Number(hit.dataset.f);
+    if (mode === 'free') freeSelect(s, f);
+    else if (mode === 'plan') planLocate(s, f);
+    else if (mode === 'prog') progInspect(s, f);
   });
 
   /* ---------- desafio ---------- */
@@ -629,6 +643,7 @@
     const ok = pc === t.pc;
     const rt = performance.now() - quiz.tStart;
     quiz.log.push({ s: t.s, f: t.f, pc: t.pc, answered: pc, ok, rt });
+    record('identify', t.s, t.f, ok, rt / 1000);
     if (ok) {
       quiz.ok++;
       quiz.streak++;
@@ -714,16 +729,560 @@
   $('#againSum').addEventListener('click', () => { closeSummary(); quizStart(); });
   summaryEl.addEventListener('click', (e) => { if (e.target === summaryEl) closeSummary(); });
 
+  /* =========================================================
+   * Progresso: repetição espaçada + domínio por posição
+   * (mesmo formato do TRASTE 2.0, então backups de lá importam aqui)
+   * ======================================================= */
+  const MIN = 60000, DAY = 86400000;
+  const INTERVALS = [10 * MIN, DAY, 3 * DAY, 7 * DAY, 14 * DAY];
+  const PKEY = 'fbt.progress';
+  const ALL = [0, 1, 2, 3, 4, 5];
+  const freshProg = () => ({ version: 2, days: {}, cards: {}, positions: {}, stages: {}, unlocked: 1, tests: [] });
+
+  function validProg(d) {
+    const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const num = (v) => Number.isFinite(v) && v >= 0;
+    const POS = /^[0-5]:(?:[0-9]|1[0-9]|2[0-4])$/;
+    return obj(d) && d.version === 2 && obj(d.days) && obj(d.cards) && obj(d.positions) && obj(d.stages)
+      && Number.isInteger(d.unlocked) && d.unlocked >= 1 && d.unlocked <= 14 && Array.isArray(d.tests)
+      && Object.entries(d.days).every(([k, v]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && obj(v) && num(v.total) && num(v.hits) && v.hits <= v.total && num(v.timed || 0) && num(v.time || 0))
+      && Object.entries(d.cards).every(([k, v]) => /^[IL]:/.test(k) && POS.test(k.slice(2)) && obj(v) && num(v.due) && num(v.level) && num(v.misses))
+      && Object.entries(d.positions).every(([k, v]) => POS.test(k) && obj(v) && num(v.attempts) && num(v.hits) && v.hits <= v.attempts && num(v.recall) && num(v.fast) && Array.isArray(v.dates) && v.dates.every((x) => typeof x === 'string') && typeof v.last === 'boolean')
+      && Object.entries(d.stages).every(([k, v]) => /^([1-9]|1[0-4])$/.test(k) && Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'boolean'))
+      && d.tests.every((v) => obj(v) && typeof v.date === 'string' && num(v.total) && v.total > 0 && num(v.hits) && v.hits <= v.total && num(v.time) && typeof v.scope === 'string');
+  }
+
+  let prog = freshProg();
+  let progSaved = true;
+  try {
+    const raw = localStorage.getItem(PKEY);
+    if (raw) { const d = JSON.parse(raw); if (validProg(d)) prog = d; }
+  } catch { progSaved = false; }
+  function saveProg() {
+    try { localStorage.setItem(PKEY, JSON.stringify(prog)); progSaved = true; } catch { progSaved = false; }
+  }
+
+  function today() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  const cardKey = (type, s, f) => `${type === 'locate' ? 'L' : 'I'}:${s}:${f}`;
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  const fmtSec = (sec) => `${sec.toFixed(1)}s`;
+  const fmtDate = (d) => d.split('-').reverse().join('/');
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+
+  // registra uma resposta: estatística do dia, domínio da posição e cartão de revisão
+  function record(type, s, f, ok, sec) {
+    const t = today();
+    const day = prog.days[t] || (prog.days[t] = { total: 0, hits: 0, time: 0, timed: 0 });
+    day.total++;
+    if (ok) { day.hits++; day.time += sec; day.timed++; }
+
+    const k = `${s}:${f}`;
+    const r = prog.positions[k] || (prog.positions[k] = { attempts: 0, hits: 0, recall: 0, fast: 0, dates: [], last: false });
+    r.attempts++;
+    r.last = ok;
+    if (ok) {
+      r.hits++;
+      r.recall++;
+      if (!r.dates.includes(t)) r.dates = [...r.dates, t].slice(-5);
+      r.fast = sec < 2 ? r.fast + 1 : 0;
+    } else {
+      r.recall = 0; r.fast = 0; r.dates = [];
+    }
+
+    const ck = cardKey(type, s, f);
+    const c = prog.cards[ck] || (prog.cards[ck] = { due: 0, level: 0, misses: 0 });
+    const now = Date.now();
+    if (!ok) {
+      c.level = 0; c.misses++; c.due = now + 2 * MIN;
+    } else if (c.due <= now) {
+      // só sobe de nível se a revisão estava vencida (acertar de novo cedo não adianta o relógio)
+      c.due = now + INTERVALS[Math.min(c.level, 4)];
+      c.level = Math.min(c.level + 1, 4);
+    }
+    saveProg();
+  }
+
+  function mastery(s, f) {
+    const r = prog.positions[`${s}:${f}`];
+    if (!r || !r.attempts) return 'new';
+    if (!r.last) return 'weak';
+    if (r.recall >= 3 && r.dates.length >= 2 && r.fast >= 2) return 'master';
+    return 'learning';
+  }
+
+  const dueCards = () => Object.entries(prog.cards)
+    .filter(([, c]) => c.due <= Date.now())
+    .map(([k, c]) => { const [t, s, f] = k.split(':'); return { m: t === 'L' ? 'locate' : 'identify', s: +s, f: +f, pc: pcAt(+s, +f), due: c.due }; })
+    .filter((p) => p.f <= S.frets);
+
+  /* =========================================================
+   * Método: 14 etapas, cada uma com cordas, região e exercício
+   * ======================================================= */
+  const STAGES = [
+    ['Mi · primeiras casas', [0, 5], '5', true, 'identify'],
+    ['Mi · braço inteiro', [0, 5], '12', true, 'mix'],
+    ['Lá · primeiras casas', [4], '7', true, 'identify'],
+    ['Mi + Lá', [0, 4, 5], '12', true, 'mix'],
+    ['Ré + revisão', [0, 3, 4, 5], '12', true, 'mix'],
+    ['Sol + revisão', [0, 2, 3, 4, 5], '12', true, 'mix'],
+    ['Si + todas as cordas', ALL, '12', true, 'mix'],
+    ['Naturais · identificar', ALL, '12', true, 'identify'],
+    ['Naturais · seis cordas', ALL, '12', true, 'six'],
+    ['Acidentes · Mi e Lá', [0, 4, 5], '12', false, 'mix'],
+    ['Acidentes · todas as cordas', ALL, '12', false, 'mix'],
+    ['Segunda oitava', ALL, '24', false, 'mix'],
+    ['Todas as notas · seis cordas', ALL, '12', false, 'six'],
+    ['Consolidação · todas as notas', ALL, '12', false, 'mix'],
+  ];
+  const DIR_LABEL = { identify: 'dizer a nota', mix: 'dizer + achar', six: 'mesma nota nas 6 cordas' };
+
+  const plan = {
+    stage: 0, review: false, test: null, lastTest: null, six: null,
+    q: null, answered: false, chosen: null, ok: false, unlockedNow: 0,
+    total: 0, hits: 0, time: 0, timed: 0,
+    label: '', elapsed: 0, started: null, answerTime: 0,
+  };
+
+  function scope() {
+    const [name, strings, range, nat, dir] = STAGES[plan.stage - 1];
+    let [lo, hi] = range === '24' ? [12, 24] : [0, Number(range)];
+    hi = Math.min(hi, S.frets);
+    lo = Math.min(lo, hi);
+    return { name, strings: dir === 'six' ? ALL : strings, lo, hi, nat, dir, range };
+  }
+  function planPool(type, sc = scope()) {
+    const out = [];
+    sc.strings.forEach((s) => {
+      for (let f = sc.lo; f <= sc.hi; f++) {
+        const pc = pcAt(s, f);
+        if (sc.nat && !NATURAL.has(pc)) continue;
+        out.push({ s, f, pc, m: type, lo: sc.lo, hi: sc.hi });
+      }
+    });
+    return out;
+  }
+  const isDue = (p) => { const c = prog.cards[cardKey(p.m, p.s, p.f)]; return c && c.due <= Date.now(); };
+  const sameQ = (a, b) => a && b && a.s === b.s && a.f === b.f && a.m === b.m;
+
+  // 70% revisões vencidas, senão posições novas, senão prática extra
+  function pickAdaptive(list) {
+    const other = list.filter((p) => !sameQ(p, plan.q));
+    if (other.length) list = other;
+    const due = list.filter(isDue);
+    const fresh = list.filter((p) => !prog.cards[cardKey(p.m, p.s, p.f)]);
+    if (due.length && (!fresh.length || Math.random() < 0.7)) { plan.label = 'revisão'; return pick(due); }
+    if (fresh.length) { plan.label = 'posição nova'; return pick(fresh); }
+    plan.label = 'prática extra'; return pick(list);
+  }
+
+  // cronômetro (pausa se trocar de aba/modo)
+  const clockSec = () => (plan.elapsed + (plan.started === null ? 0 : performance.now() - plan.started)) / 1000;
+  function pauseClock() {
+    if (plan.started !== null) { plan.elapsed += performance.now() - plan.started; plan.started = null; }
+  }
+  function resumeClock() {
+    if (mode === 'plan' && plan.q && !plan.answered && !document.hidden && plan.started === null) plan.started = performance.now();
+  }
+  setInterval(() => {
+    if (mode !== 'plan' || !plan.q || plan.answered) return;
+    const el = document.getElementById('planClock');
+    if (el) el.textContent = fmtSec(clockSec());
+  }, 100);
+  document.addEventListener('visibilitychange', () => (document.hidden ? pauseClock() : resumeClock()));
+
+  function planNext() {
+    if (plan.test && plan.test.i >= plan.test.items.length) { finishTest(); return; }
+    let q = null;
+    plan.unlockedNow = 0;
+
+    if (plan.test) {
+      q = plan.test.items[plan.test.i];
+      plan.label = `questão ${plan.test.i + 1} de ${plan.test.items.length}`;
+    } else if (plan.review) {
+      const due = dueCards();
+      if (due.length) {
+        const other = due.filter((p) => !sameQ(p, plan.q));
+        q = { ...pick(other.length ? other : due), lo: 0, hi: S.frets };
+        plan.label = `${due.length} pendente${due.length > 1 ? 's' : ''}`;
+      } else {
+        plan.review = false;
+        status('Nenhuma revisão pendente. Voltando pra etapa.', 'good');
+      }
+    }
+
+    if (!q) {
+      const sc = scope();
+      if (sc.dir === 'six') {
+        if (!plan.six || plan.six.i >= 6) {
+          const pool = planPool('locate', sc);
+          const common = [...Array(12).keys()].filter((n) => ALL.every((s) => pool.some((p) => p.s === s && p.pc === n)));
+          plan.six = null;
+          if (common.length) {
+            const p = pickAdaptive(pool.filter((x) => common.includes(x.pc)));
+            plan.six = { pc: p.pc, i: 0, order: [p.s, ...ALL.filter((s) => s !== p.s)] };
+          }
+        }
+        if (plan.six) {
+          const s = plan.six.order[plan.six.i];
+          q = pick(planPool('locate', sc).filter((p) => p.s === s && p.pc === plan.six.pc));
+          plan.label = `mesma nota · corda ${plan.six.i + 1}/6`;
+        } else {
+          q = pickAdaptive(planPool('locate', sc));
+        }
+      } else {
+        const list = sc.dir === 'mix' ? [...planPool('identify', sc), ...planPool('locate', sc)] : planPool(sc.dir, sc);
+        q = pickAdaptive(list);
+      }
+    }
+
+    plan.q = q;
+    plan.answered = false;
+    plan.chosen = null;
+    plan.ok = false;
+    plan.elapsed = 0;
+    plan.started = null;
+    plan.answerTime = 0;
+    renderPlan(true);
+    resumeClock();
+  }
+
+  function where(s, pc) {
+    const fs = [];
+    for (let f = 0; f <= S.frets; f++) if (pcAt(s, f) === pc) fs.push(f === 0 ? 'solta' : f);
+    return fs.join(' ou ');
+  }
+
+  function renderPlan(fresh = false) {
+    const q = plan.q;
+    renderPlanPanel();
+    if (!q) {
+      svg.classList.remove('interactive');
+      padEl.classList.add('idle');
+      return;
+    }
+    const loc = q.m === 'locate';
+    const strName = `${q.s + 1}ª corda (${STRINGS[q.s].label})`;
+    svg.classList.toggle('interactive', loc && !plan.answered);
+    padEl.classList.toggle('idle', loc || plan.answered);
+
+    if (!plan.answered) {
+      if (loc) {
+        setMarks([], { s: q.s, lo: q.lo, hi: q.hi });
+        const reg = q.lo === 0 && q.hi >= S.frets ? '' : ` (casas ${q.lo}–${q.hi})`;
+        if (fresh || !msgEl.classList.contains('good')) status(`Onde está ${noteNameLong(q.pc)} na ${strName}${reg}? Toque no braço.`);
+      } else {
+        setMarks([{ s: q.s, f: q.f, cls: 'target', label: '?', pop: fresh }]);
+        if (fresh || !msgEl.classList.contains('good')) status(`${posName(q.s, q.f)} — que nota é?`);
+      }
+    } else {
+      const extra = plan.unlockedNow ? ` 🔓 Etapa ${plan.unlockedNow} liberada!` : '';
+      if (loc) {
+        const list = [];
+        for (let f = 0; f <= S.frets; f++) if (pcAt(q.s, f) === q.pc) list.push({ s: q.s, f, cls: 'correct', label: noteName(q.pc), pop: true });
+        if (plan.chosen !== null && !plan.ok) list.push({ s: q.s, f: plan.chosen, cls: 'wrong', label: noteName(pcAt(q.s, plan.chosen)), pop: true });
+        setMarks(list);
+        if (plan.ok) status(`${noteNameLong(q.pc)} ✓ (${fmtSec(plan.answerTime)})${extra}`, 'good');
+        else if (plan.chosen === null) status(`${noteNameLong(q.pc)} na ${strName}: casa ${where(q.s, q.pc)}.`, 'bad');
+        else status(`Ali é ${noteNameLong(pcAt(q.s, plan.chosen))}. ${noteNameLong(q.pc)} fica na casa ${where(q.s, q.pc)}.`, 'bad');
+      } else {
+        setMarks([{ s: q.s, f: q.f, cls: plan.ok ? 'correct' : 'wrong', label: noteName(q.pc), pop: true }]);
+        if (plan.ok) status(`${noteNameLong(q.pc)} ✓ (${fmtSec(plan.answerTime)})${extra}`, 'good');
+        else if (plan.chosen === null) status(`Era ${noteNameLong(q.pc)}.`, 'bad');
+        else status(`Não é ${noteNameLong(plan.chosen)} — é ${noteNameLong(q.pc)}.`, 'bad');
+      }
+    }
+
+    const what = plan.test ? '<b>Simulado</b>' : plan.review ? '<b>Revisões</b>' : `etapa <b>${plan.stage}</b>`;
+    hudEl.innerHTML = `
+      <span>${what}</span>
+      <span>${plan.label}</span>
+      <span class="ok">✓ <b>${plan.hits}</b>/${plan.total}</span>
+      <span>⏱ <b id="planClock">${fmtSec(plan.answered ? plan.answerTime : clockSec())}</b></span>`;
+  }
+
+  function renderPlanPanel() {
+    $('#pOk').textContent = plan.hits;
+    $('#pTotal').textContent = plan.total;
+    $('#pPct').textContent = plan.total ? `${Math.round((plan.hits / plan.total) * 100)}%` : '–';
+    $('#pAvg').textContent = plan.timed ? fmtSec(plan.time / plan.timed) : '–';
+    $('#planReveal').disabled = !plan.q || plan.answered || !!plan.test;
+    $('#planNext').disabled = !!plan.q && !plan.answered;
+    $('#planReview').disabled = !!plan.test;
+    const due = dueCards().length;
+    $('#dueCount').textContent = due ? String(due) : '';
+    $('#planTest').textContent = plan.test ? 'Cancelar simulado' : 'Simulado (30)';
+    const lt = plan.lastTest;
+    $('#planTestStatus').textContent = plan.test
+      ? `Simulado: ${plan.test.i}/${plan.test.items.length} respondidas · sem revelar, sem priorizar erros.`
+      : lt ? `Último simulado: ${lt.hits}/${lt.total} (${Math.round((lt.hits / lt.total) * 100)}%) · ${fmtSec(lt.time / lt.total)} por resposta.` : '';
+  }
+
+  function renderStages() {
+    $('#stageList').innerHTML = STAGES.map(([name, strings, range, nat, dir], i) => {
+      const n = i + 1;
+      const a = prog.stages[n] || [];
+      const h = a.filter(Boolean).length;
+      const done = a.length === 20 && h >= 16;
+      const locked = n > prog.unlocked;
+      const on = n === plan.stage && !plan.review && !plan.test;
+      const strs = strings.length === 6 ? 'todas' : strings.map((s) => STRINGS[s].label).join(' ');
+      const region = range === '24' ? '12–24' : `0–${range}`;
+      const warn = range === '24' && S.frets < 24 ? ` · ⚠ coloque ${S.frets <= 12 ? '' : 'de preferência '}24 casas no braço (Aparência)` : '';
+      const info = (locked ? '🔒 bloqueada'
+        : done ? `✓ meta atingida · ${h}/20`
+        : `${a.length}/20 respostas · ${h} acertos`) + warn;
+      return `<li class="stage${on ? ' on' : ''}${locked ? ' locked' : ''}${done ? ' done' : ''}">
+        <span class="num">${String(n).padStart(2, '0')}</span>
+        <div><b>${name}</b><small>${strs} · casas ${region} · ${nat ? 'naturais' : '12 notas'} · ${DIR_LABEL[dir]}<br>${info}</small></div>
+        <button class="btn${on ? ' primary' : ''}" data-stage="${n}"${locked || plan.test ? ' disabled' : ''}>${on ? 'Treinando' : done ? 'Revisar' : 'Treinar'}</button>
+      </li>`;
+    }).join('');
+  }
+
+  function planScore(ok, chosen, credit) {
+    if (plan.answered || !plan.q) return;
+    pauseClock();
+    plan.answerTime = clockSec();
+    plan.answered = true;
+    plan.chosen = chosen;
+    plan.ok = ok;
+    plan.total++;
+    if (ok) { plan.hits++; plan.time += plan.answerTime; plan.timed++; }
+    const q = plan.q;
+    const c = credit || q; // localizar: uma oitava alternativa certa conta pra casa que você tocou
+    record(q.m, c.s, c.f, ok, plan.answerTime);
+
+    if (plan.test) {
+      plan.test.i++;
+      plan.test.hits += Number(ok);
+      plan.test.time += plan.answerTime;
+    } else if (!plan.review) {
+      const a = prog.stages[plan.stage] || (prog.stages[plan.stage] = []);
+      a.push(ok);
+      if (a.length > 20) a.shift();
+      if (a.length === 20 && a.filter(Boolean).length >= 16 && plan.stage === prog.unlocked && prog.unlocked < 14) {
+        prog.unlocked++;
+        plan.unlockedNow = prog.unlocked;
+      }
+      saveProg();
+      if (plan.six) plan.six.i++;
+    }
+
+    if (q.m === 'identify' && chosen !== null) {
+      flashKey(chosen, ok ? 'good' : 'bad');
+      if (!ok) flashKey(q.pc, 'good', 1100);
+    } else if (q.m === 'identify') flashKey(q.pc, 'good', 1100);
+    pluck(midiAt(c.s, c.f));
+    renderPlan();
+    renderStages();
+  }
+
+  function planAnswerPc(pc) {
+    const q = plan.q;
+    if (!q || plan.answered) return;
+    if (q.m === 'locate') { status('Aqui é pra achar a nota: toque na casa certa no braço.', 'warn'); return; }
+    planScore(pc === q.pc, pc);
+  }
+
+  function planLocate(s, f) {
+    const q = plan.q;
+    if (!q || plan.answered || q.m !== 'locate') return;
+    if (s !== q.s) { status(`Essa é a ${s + 1}ª corda. Procure na ${q.s + 1}ª (${STRINGS[q.s].label}).`, 'warn'); return; }
+    const ok = pcAt(s, f) === q.pc;
+    planScore(ok, f, ok ? { s, f } : null);
+  }
+
+  function startTest() {
+    if (plan.test) { plan.test = null; plan.six = null; planNext(); renderStages(); return; }
+    const sc = scope();
+    const base = planPool('identify', sc).flatMap((p) => [p, { ...p, m: 'locate' }]);
+    if (!base.length) return;
+    const items = [];
+    while (items.length < 30) items.push(...shuffle([...base]).slice(0, 30 - items.length));
+    plan.test = { items, i: 0, hits: 0, time: 0, scope: `Etapa ${plan.stage} · ${sc.name}` };
+    plan.review = false;
+    plan.six = null;
+    plan.total = plan.hits = plan.time = plan.timed = 0;
+    planNext();
+    renderStages();
+  }
+
+  function finishTest() {
+    const t = plan.test;
+    plan.lastTest = { date: today(), total: t.items.length, hits: t.hits, time: t.time, scope: t.scope };
+    prog.tests.push(plan.lastTest);
+    if (prog.tests.length > 100) prog.tests.shift();
+    saveProg();
+    plan.test = null;
+    plan.q = null;
+    setMarks([]);
+    hudEl.innerHTML = '';
+    const pct = Math.round((t.hits / t.items.length) * 100);
+    status(`Simulado: ${t.hits}/${t.items.length} (${pct}%) · ${fmtSec(t.time / t.items.length)} por resposta. Enter continua o treino.`, pct >= 80 ? 'good' : 'warn');
+    renderPlan();
+    renderStages();
+  }
+
+  function enterPlan() {
+    if (!plan.stage) plan.stage = prog.unlocked;
+    renderStages();
+    if (!plan.q || plan.q.f > S.frets) planNext();
+    else { renderPlan(); resumeClock(); }
+  }
+
+  $('#stageList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-stage]');
+    if (!b || b.disabled) return;
+    plan.stage = Number(b.dataset.stage);
+    plan.review = false;
+    plan.test = null;
+    plan.six = null;
+    plan.total = plan.hits = plan.time = plan.timed = 0;
+    planNext();
+    renderStages();
+    $('.board-card').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  });
+  $('#planNext').addEventListener('click', planNext);
+  $('#planReveal').addEventListener('click', () => { if (!plan.test) planScore(false, null); });
+  $('#planReview').addEventListener('click', () => {
+    if (!dueCards().length) { status('Nenhuma revisão pendente agora. 👌', 'good'); return; }
+    plan.review = true;
+    plan.six = null;
+    planNext();
+    renderStages();
+  });
+  $('#planTest').addEventListener('click', startTest);
+
+  /* =========================================================
+   * Tela de progresso
+   * ======================================================= */
+  const MASTERY_LABEL = { new: 'não estudada', weak: 'errou a última', learning: 'aprendendo', master: 'dominada' };
+
+  function enterProg() {
+    padEl.classList.add('idle');
+    hudEl.innerHTML = '';
+    const list = [];
+    for (let s = 0; s < 6; s++) {
+      for (let f = 0; f <= S.frets; f++) list.push({ s, f, cls: `heat-${mastery(s, f)}`, label: noteName(pcAt(s, f)) });
+    }
+    setMarks(list);
+    status('Mapa de domínio. Toque numa casa pra ver os números.');
+    renderProg();
+  }
+
+  function progInspect(s, f) {
+    const r = prog.positions[`${s}:${f}`];
+    const pc = pcAt(s, f);
+    if (!r) { status(`${posName(s, f)} = ${noteNameLong(pc)} · ainda não estudada.`); return; }
+    status(`${posName(s, f)} = ${noteNameLong(pc)} · ${r.hits}/${r.attempts} acertos · ${MASTERY_LABEL[mastery(s, f)]}.`);
+  }
+
+  function renderProg() {
+    const days = Object.entries(prog.days).sort((a, b) => b[0].localeCompare(a[0]));
+    const sum = (k) => days.reduce((a, [, v]) => a + (v[k] || 0), 0);
+    const tot = sum('total'), hit = sum('hits'), timed = sum('timed'), time = sum('time');
+    $('#lifeTotal').textContent = tot;
+    $('#lifeAcc').textContent = tot ? `${Math.round((hit / tot) * 100)}%` : '–';
+    $('#lifeTime').textContent = timed ? fmtSec(time / timed) : '–';
+    let mastered = 0;
+    for (let s = 0; s < 6; s++) for (let f = 0; f <= 24; f++) if (mastery(s, f) === 'master') mastered++;
+    $('#mastered').textContent = mastered;
+
+    const d = prog.days[today()] || { total: 0 };
+    $('#dailyBar').style.width = `${Math.min(100, (d.total / 50) * 100)}%`;
+    $('#dailyText').textContent = `${d.total}/50`;
+    const avg = timed ? time / timed : 0;
+    $('#speedLevel').textContent = timed
+      ? `Velocidade média dos acertos: ${avg < 2 ? 'automatizada' : avg < 3 ? 'avançada' : avg <= 5 ? 'intermediária' : 'iniciante'}.${progSaved ? '' : ' ⚠ Não foi possível salvar no navegador: exporte antes de fechar.'}`
+      : '';
+
+    $('#days').innerHTML = days.length
+      ? days.slice(0, 14).map(([date, v]) => `<tr><td>${fmtDate(date)}</td><td>${v.total}</td><td>${v.hits}</td><td>${v.timed ? fmtSec(v.time / v.timed) : '–'}</td></tr>`).join('')
+      : '<tr><td colspan="4">Nenhum treino registrado ainda.</td></tr>';
+
+    $('#tests').innerHTML = prog.tests.length
+      ? prog.tests.slice(-10).reverse().map((t) => `<li><span>${fmtDate(t.date)} · ${t.scope}</span><span><b>${t.hits}/${t.total}</b> · ${fmtSec(t.time / t.total)}</span></li>`).join('')
+      : '<li class="empty">Nenhum simulado ainda (fica na aba Método).</li>';
+
+    const due = dueCards().sort((a, b) => a.due - b.due);
+    $('#dueTotal').textContent = due.length ? String(due.length) : '';
+    $('#dueList').innerHTML = due.length
+      ? due.slice(0, 20).map((p) => `<li><span>${posName(p.s, p.f)} · ${p.m === 'locate' ? 'achar' : 'dizer'}</span><span><b>${noteNameLong(p.pc)}</b></span></li>`).join('')
+      : '<li class="empty">Nada vencido. 👌</li>';
+  }
+
+  function resetSession() {
+    plan.q = null; plan.six = null; plan.test = null; plan.review = false; plan.lastTest = null;
+    plan.stage = Math.min(plan.stage || 1, prog.unlocked);
+    plan.total = plan.hits = plan.time = plan.timed = 0;
+  }
+
+  $('#exportData').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(prog, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fretboard-progresso-${today()}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    $('#backupStatus').textContent = 'Arquivo de progresso gerado.';
+  });
+  $('#importBtn').addEventListener('click', () => $('#importData').click());
+  $('#importData').addEventListener('change', async () => {
+    const file = $('#importData').files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!validProg(data)) throw new Error('formato inválido');
+      if (!confirm('Substituir seu progresso atual pelo arquivo importado?')) return;
+      prog = data;
+      saveProg();
+      resetSession();
+      enterProg();
+      $('#backupStatus').textContent = 'Progresso importado.';
+    } catch {
+      $('#backupStatus').textContent = 'Não deu pra importar: arquivo inválido.';
+    } finally {
+      $('#importData').value = '';
+    }
+  });
+  $('#clearData').addEventListener('click', () => {
+    if (!confirm('Apagar todo o histórico de progresso e as etapas liberadas?')) return;
+    prog = freshProg();
+    saveProg();
+    resetSession();
+    plan.stage = 1;
+    enterProg();
+    $('#backupStatus').textContent = 'Histórico apagado.';
+  });
+
   /* ---------- troca de modo ---------- */
   function setMode(m) {
     if (quiz.running) quizHalt();
     closeSummary();
+    pauseClock();
     mode = m;
     document.querySelectorAll('.modes button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === m)));
     $('#panel-free').hidden = m !== 'free';
     $('#panel-quiz').hidden = m !== 'quiz';
-    svg.classList.toggle('interactive', m === 'free');
-    if (m === 'free') enterFree(); else enterQuiz();
+    $('#panel-plan').hidden = m !== 'plan';
+    $('#panel-stages').hidden = m !== 'plan';
+    $('#panel-prog').hidden = m !== 'prog';
+    $('#panel-hist').hidden = m !== 'prog';
+    $('.pad-wrap').hidden = m === 'prog';
+    svg.classList.toggle('interactive', m === 'free' || m === 'prog');
+    if (m === 'free') enterFree();
+    else if (m === 'quiz') enterQuiz();
+    else if (m === 'plan') enterPlan();
+    else enterProg();
   }
   document.querySelectorAll('.modes button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
 
@@ -763,10 +1322,15 @@
       if (free.result && free.result.f > S.frets) free.result = null;
       marks = marks.filter((m) => m.f <= S.frets);
       renderBoard();
+      if (mode === 'plan') { plan.q = null; plan.six = null; enterPlan(); }
+      else if (mode === 'prog') enterProg();
     } else if (key === 'names' || key === 'acc') {
       renderPad();
       if (mode === 'free') padEl.classList.toggle('idle', !free.sel);
-      if (mode === 'free') freeMarks(); else renderMarks();
+      if (mode === 'free') freeMarks();
+      else if (mode === 'plan') renderPlan();
+      else if (mode === 'prog') enterProg();
+      else renderMarks();
     }
   }
 
@@ -889,6 +1453,9 @@
    * Atalhos de teclado
    * ======================================================= */
   const KEY_PC = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+  let focusByPointer = false;
+  document.addEventListener('pointerdown', () => { focusByPointer = true; }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') focusByPointer = false; }, true);
   document.addEventListener('keydown', (e) => {
     if (e.target.closest?.('input, select, textarea')) return;
     if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
@@ -903,6 +1470,7 @@
     if (modalOpen) return;
 
     if (k in KEY_PC) {
+      if (mode === 'prog') return;
       e.preventDefault();
       const pc = (KEY_PC[k] + (e.shiftKey ? 1 : 0)) % 12;
       flashKey(pc, 'pressed', 120);
@@ -910,6 +1478,13 @@
       return;
     }
     if (k === 'r' && mode === 'free') { freeRandom(); return; }
+    if ((k === 'enter' || k === ' ') && mode === 'plan' && (plan.answered || !plan.q)) {
+      // botão focado com Tab age normalmente; focado por clique não prende o Enter
+      if (e.target.closest?.('button, summary') && !focusByPointer) return;
+      e.preventDefault();
+      planNext();
+      return;
+    }
     if ((k === 'enter' || k === ' ') && mode === 'quiz' && !quiz.running) {
       if (e.target.closest?.('button')) return; // deixa o botão focado agir normalmente
       e.preventDefault();
